@@ -94,9 +94,13 @@ class SyncError extends Error {
   }
 }
 
+import { heap } from "./helpers/heap-debug";
+
 export async function syncRequest(params: Record<string, unknown>) {
+  heap("sync:before", { types: JSON.stringify(params.resource_types), token: params.sync_token === "*" ? "full" : "incr" });
   const todoistApi = getTodoistApi();
   const { data } = await todoistApi.post<SyncData>("/sync", params);
+  heap("sync:after-parse", { items: data.items?.length, notes: data.notes?.length, projects: data.projects?.length });
 
   if (data.sync_status) {
     const uuid = Object.keys(data.sync_status)[0];

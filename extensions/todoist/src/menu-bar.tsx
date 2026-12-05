@@ -20,6 +20,7 @@ import { sortByDefault, sortByPriority } from "./helpers/sortBy";
 import { getTasksForTodayView, getTasksForUpcomingView } from "./helpers/tasks";
 import { withTodoistApi } from "./helpers/withTodoistApi";
 import useFilterTasks from "./hooks/useFilterData";
+import { heap } from "./helpers/heap-debug";
 import { FocusedTaskState, useFocusedTask } from "./hooks/useFocusedTask";
 import useSyncData from "./hooks/useSyncData";
 
@@ -42,6 +43,7 @@ function MenuBar() {
     taskWidth,
     sortByPriority: sortByPriorityPref,
   } = getPreferenceValues<Preferences.MenuBar>();
+  heap("menubar:render", { items: data?.items.length, notesInCache: data?.notes?.length });
   const sorter = sortByPriorityPref ? byPriorityThenDefault : sortByDefault;
   const { data: rawFilterTasks, isLoading: isLoadingFilter } = useFilterTasks(view === "filter" ? filter : "");
   const filterTasks = useMemo(
@@ -75,6 +77,7 @@ function MenuBar() {
   }, [data, upcomingDays, view]);
 
   const tasks = useMemo(() => [...rawTasks].sort(sorter), [rawTasks, sorter]);
+  heap("menubar:tasks", { shown: tasks.length, view });
 
   useEffect(() => {
     if (!focusedTask.id || isLoading || !data?.items) {

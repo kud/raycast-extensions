@@ -2,6 +2,7 @@ import { usePromise } from "@raycast/utils";
 import { useEffect } from "react";
 
 import { SyncData, SyncResourceType, initialSync } from "../api";
+import { heap } from "../helpers/heap-debug";
 
 import useCachedData from "./useCachedData";
 
@@ -33,9 +34,11 @@ export default function useSyncData(shouldSync = true, resourceTypes?: SyncResou
 
   useEffect(() => {
     if (syncData) {
+      heap("cache:before-write", { items: syncData.items?.length });
       setCachedData((cachedData) =>
         cachedData ? { ...cachedData, ...syncData } : ({ ...EMPTY_SYNC_DATA_FIELDS, ...syncData } as SyncData),
       );
+      heap("cache:after-write");
     }
   }, [syncData, setCachedData]);
 
