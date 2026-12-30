@@ -8,9 +8,17 @@ import FormData from "form-data";
 import mime from "mime";
 import { Dispatch, SetStateAction } from "react";
 
+import { heap } from "./helpers/heap-debug";
+import { DEFAULT_SYNC_RESOURCE_TYPES } from "./helpers/sync";
 import { getTodoistApi } from "./helpers/withTodoistApi";
 
 export let sync_token = "*";
+
+export function setSyncToken(token: string) {
+  if (token) {
+    sync_token = token;
+  }
+}
 
 export type ProjectViewStyle = "list" | "board";
 
@@ -33,6 +41,7 @@ export type Project = {
 
 export type SyncData = {
   sync_token: string;
+  full_sync?: boolean;
   sync_status?: Record<string, "ok" | { error: string }>;
   collaborators: Collaborator[];
   collaborator_states: CollaboratorState[];
@@ -81,7 +90,7 @@ function mergeIntoCachedData(
   setData((prev) => (prev ? merge(prev) : prev));
 }
 
-class SyncError extends Error {
+export class SyncError extends Error {
   code: number;
   tag?: string;
 
@@ -94,13 +103,19 @@ class SyncError extends Error {
   }
 }
 
-import { heap } from "./helpers/heap-debug";
-
 export async function syncRequest(params: Record<string, unknown>) {
-  heap("sync:before", { types: JSON.stringify(params.resource_types), token: params.sync_token === "*" ? "full" : "incr" });
+  heap("sync:before", {
+    types: JSON.stringify(params.resource_types),
+    token: params.sync_token === "*" ? "full" : "incr",
+  });
   const todoistApi = getTodoistApi();
   const { data } = await todoistApi.post<SyncData>("/sync", params);
-  heap("sync:after-parse", { items: data.items?.length, notes: data.notes?.length, projects: data.projects?.length });
+  heap("sync:after-parse", {
+    items: data.items?.length,
+    notes: data.notes?.length,
+    projects: data.projects?.length,
+    fullSync: data.full_sync ? "true" : "false",
+  });
 
   if (data.sync_status) {
     const uuid = Object.keys(data.sync_status)[0];
@@ -125,22 +140,15 @@ export async function getFilterTasks(query: string) {
   }
 }
 
-export async function initialSync(resourceTypes?: SyncResourceType[]) {
+export async function syncWithToken(syncToken: string, resourceTypes?: readonly SyncResourceType[]) {
   return syncRequest({
-    sync_token: "*",
-    resource_types: resourceTypes ?? [
-      "user",
-      "projects",
-      "items",
-      "sections",
-      "labels",
-      "filters",
-      "collaborators",
-      "reminders",
-      "locations",
-      "notes",
-    ],
+    sync_token: syncToken,
+    resource_types: resourceTypes ? [...resourceTypes] : [...DEFAULT_SYNC_RESOURCE_TYPES],
   });
+}
+
+export async function initialSync(resourceTypes?: SyncResourceType[]) {
+  return syncWithToken("*", resourceTypes);
 }
 
 export type AddProjectArgs = {

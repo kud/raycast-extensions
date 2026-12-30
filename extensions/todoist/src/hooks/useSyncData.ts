@@ -1,46 +1,80 @@
+import { Cache } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { useEffect } from "react";
+import { useRef } from "react";
 
-import { SyncData, SyncResourceType, initialSync } from "../api";
+import { SyncData, SyncResourceType, setSyncToken, sync_token, syncWithToken } from "../api";
 import { heap } from "../helpers/heap-debug";
+import {
+  DEFAULT_SYNC_RESOURCE_TYPES,
+  createSyncRunner,
+  getSyncMetaCacheKey,
+  normalizeResourceTypes,
+  parseSyncMeta,
+} from "../helpers/sync";
 
 import useCachedData from "./useCachedData";
 
-const EMPTY_SYNC_DATA_FIELDS: Pick<
-  SyncData,
-  "collaborator_states" | "filters" | "locations" | "notes" | "reminders" | "sections"
-> = {
-  collaborator_states: [],
-  filters: [],
-  locations: [],
-  notes: [],
-  reminders: [],
-  sections: [],
-};
+const syncMetaCache = new Cache();
 
-export default function useSyncData(shouldSync = true, resourceTypes?: SyncResourceType[], cacheKey?: string) {
-  const { data: syncData, ...rest } = usePromise(
-    async (resourceTypes?: SyncResourceType[]) => {
-      if (shouldSync) {
-        const data = await initialSync(resourceTypes);
-        return data as SyncData;
-      }
+const syncRunner = createSyncRunner({
+  fetchSync: (token, resourceTypes) => syncWithToken(token, resourceTypes),
+  getMeta: (metaKey) => parseSyncMeta(syncMetaCache.get(metaKey)),
+  setMeta: (metaKey, meta) => {
+    syncMetaCache.set(metaKey, JSON.stringify(meta));
+  },
+  removeMeta: (metaKey) => {
+    syncMetaCache.remove(metaKey);
+  },
+  onBeforeWrite: (info) => heap("cache:before-write", info),
+  onAfterWrite: () => heap("cache:after-write"),
+});
+
+export function recordFullSyncMeta(
+  cacheKey = "data",
+  syncToken?: string,
+  resourceTypes: readonly SyncResourceType[] = DEFAULT_SYNC_RESOURCE_TYPES,
+) {
+  if (!syncToken || syncToken === "*") {
+    return;
+  }
+
+  syncMetaCache.set(
+    getSyncMetaCacheKey(cacheKey),
+    JSON.stringify({
+      syncToken,
+      baseSyncToken: syncToken,
+      resourceTypes: normalizeResourceTypes(resourceTypes),
+    }),
+  );
+}
+
+export default function useSyncData(shouldSync = true, resourceTypes?: SyncResourceType[], cacheKey = "data") {
+  const [cachedData, setCachedData] = useCachedData(cacheKey);
+  const latestCachedDataRef = useRef<SyncData | undefined>(cachedData);
+  latestCachedDataRef.current = cachedData;
+
+  if (sync_token === "*") {
+    const persistedToken = parseSyncMeta(syncMetaCache.get(getSyncMetaCacheKey(cacheKey)))?.syncToken;
+    if (persistedToken && persistedToken !== "*") {
+      setSyncToken(persistedToken);
+    }
+  }
+
+  const rest = usePromise(
+    async (types?: SyncResourceType[], key = "data") => {
+      await syncRunner.runSync({
+        cacheKey: key,
+        resourceTypes: types,
+        getCachedData: () => latestCachedDataRef.current,
+        setCachedData,
+      });
     },
-    [resourceTypes],
-    { failureToastOptions: { title: "Unable to get Todoist data" } },
+    [resourceTypes, cacheKey],
+    {
+      execute: shouldSync,
+      failureToastOptions: { title: "Unable to get Todoist data" },
+    },
   );
 
-  const [cachedData, setCachedData] = useCachedData(cacheKey);
-
-  useEffect(() => {
-    if (syncData) {
-      heap("cache:before-write", { items: syncData.items?.length });
-      setCachedData((cachedData) =>
-        cachedData ? { ...cachedData, ...syncData } : ({ ...EMPTY_SYNC_DATA_FIELDS, ...syncData } as SyncData),
-      );
-      heap("cache:after-write");
-    }
-  }, [syncData, setCachedData]);
-
-  return { data: cachedData, setData: setCachedData, ...rest };
+  return { ...rest, data: cachedData, setData: setCachedData };
 }

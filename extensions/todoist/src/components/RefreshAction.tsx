@@ -2,6 +2,7 @@ import { Action, Icon, Toast, showToast } from "@raycast/api";
 
 import { SyncData, initialSync } from "../api";
 import { refreshMenuBarCommand } from "../helpers/menu-bar";
+import { recordFullSyncMeta } from "../hooks/useSyncData";
 
 type RefreshActionProps = {
   setData: React.Dispatch<React.SetStateAction<SyncData | undefined>>;
@@ -13,6 +14,7 @@ export default function RefreshAction({ setData }: RefreshActionProps) {
       await showToast({ style: Toast.Style.Animated, title: "Syncing data" });
       const data = await initialSync();
       setData(data);
+      recordFullSyncMeta("data", data.sync_token);
       await showToast({ style: Toast.Style.Success, title: "Synced data" });
       await refreshMenuBarCommand();
     } catch {

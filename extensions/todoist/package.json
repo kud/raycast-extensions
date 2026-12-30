@@ -698,6 +698,7 @@
     "dev": "ray develop",
     "lint": "ray lint",
     "fix-lint": "ray lint --fix",
+    "test": "node -e \"const {execFileSync}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path'),ts=require('typescript');const d=fs.mkdtempSync(path.join(os.tmpdir(),'todoist-test-'));try{for(const f of ['src/helpers/sync.ts','src/helpers/sync.test.ts']){const out=ts.transpileModule(fs.readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}});fs.writeFileSync(path.join(d,path.basename(f,'.ts')+'.js'),out.outputText);}execFileSync(process.execPath,['--test',path.join(d,'sync.test.js')],{stdio:'inherit'});}finally{fs.rmSync(d,{recursive:true,force:true});}\"",
     "publish": "npx @raycast/api@latest publish"
   }
 }

@@ -28,13 +28,14 @@ type MenuBarTaskProps = {
   setData: React.Dispatch<React.SetStateAction<SyncData | undefined>>;
   /** From the menu bar command, so each task doesn't read and parse the cache itself. */
   focus: FocusedTaskState;
+  subTasksByParentId?: Map<string, Task[]>;
 };
 
 function getFailureMessage(title: string, error: unknown) {
   return error instanceof Error && error.message ? `${title}: ${error.message}` : title;
 }
 
-const MenuBarTask = ({ task, data, setData, focus }: MenuBarTaskProps) => {
+const MenuBarTask = ({ task, data, setData, focus, subTasksByParentId }: MenuBarTaskProps) => {
   const { focusedTask, unfocusTask, focusTask } = focus;
   const { taskWidth } = getPreferenceValues<Preferences.MenuBar>();
   const { useConfetti } = getPreferenceValues<Preferences>();
@@ -45,7 +46,9 @@ const MenuBarTask = ({ task, data, setData, focus }: MenuBarTaskProps) => {
     return truncateMiddle(removeMarkdown(task.content), parseInt(taskWidth ?? "40"));
   }, [task, taskWidth]);
 
-  const subTasks = data?.items.filter((item) => item.parent_id === task.id);
+  const subTasks = subTasksByParentId
+    ? subTasksByParentId.get(task.id)
+    : data?.items.filter((item) => item.parent_id === task.id);
 
   async function completeTask(task: Task) {
     try {
@@ -155,8 +158,15 @@ const MenuBarTask = ({ task, data, setData, focus }: MenuBarTaskProps) => {
           title={`${subTasks.length} subtask` + (subTasks.length > 1 ? "s" : "")}
           icon={{ source: "sub-task.svg", tintColor: Color.SecondaryText }}
         >
-          {subTasks.map((task) => (
-            <MenuBarTask key={task.id} task={task} data={data} setData={setData} focus={focus} />
+          {subTasks.map((subTask) => (
+            <MenuBarTask
+              key={subTask.id}
+              task={subTask}
+              data={data}
+              setData={setData}
+              focus={focus}
+              subTasksByParentId={subTasksByParentId}
+            />
           ))}
         </MenuBarExtra.Submenu>
       ) : null}

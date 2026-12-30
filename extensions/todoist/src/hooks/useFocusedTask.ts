@@ -25,7 +25,7 @@ export const useFocusedTask = ({ data, setData }: CachedDataParams) => {
       }
 
       // Need to sync the task before removing the label to avoid race condition.
-      const syncData = (await initialSync()) as SyncData;
+      const syncData = (await initialSync(["items"])) as SyncData;
       const task = syncData.items.find((t) => t.id === focusedTask.id);
 
       if (task) {

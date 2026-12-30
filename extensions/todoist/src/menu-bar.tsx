@@ -11,29 +11,25 @@ import { addDays, format, isBefore } from "date-fns";
 import { useEffect, useMemo } from "react";
 import removeMarkdown from "remove-markdown";
 
-import { SyncData, SyncResourceType, Task, getProductivityStats } from "./api";
+import { SyncData, Task, getProductivityStats } from "./api";
 import MenuBarTask from "./components/MenubarTask";
 import { getToday } from "./helpers/dates";
 import { groupByDates } from "./helpers/groupBy";
+import { heap } from "./helpers/heap-debug";
 import { truncateMiddle } from "./helpers/menu-bar";
 import { sortByDefault, sortByPriority } from "./helpers/sortBy";
+import { getMenuBarResourceTypes } from "./helpers/sync";
 import { getTasksForTodayView, getTasksForUpcomingView } from "./helpers/tasks";
 import { withTodoistApi } from "./helpers/withTodoistApi";
 import useFilterTasks from "./hooks/useFilterData";
-import { heap } from "./helpers/heap-debug";
 import { FocusedTaskState, useFocusedTask } from "./hooks/useFocusedTask";
 import useSyncData from "./hooks/useSyncData";
 
 const byPriorityThenDefault = (a: Task, b: Task) => sortByPriority(a, b) || sortByDefault(a, b);
 
-const MENU_BAR_RESOURCE_TYPES: SyncResourceType[] = ["user", "projects", "items", "labels", "collaborators"];
-
 const MENU_BAR_CACHE_KEY = "menu-bar-data";
 
 function MenuBar() {
-  const { data, setData, isLoading } = useSyncData(true, MENU_BAR_RESOURCE_TYPES, MENU_BAR_CACHE_KEY);
-  const focus = useFocusedTask({ data, setData });
-  const { focusedTask, unfocusTask } = focus;
   const {
     view,
     filter,
@@ -43,7 +39,11 @@ function MenuBar() {
     taskWidth,
     sortByPriority: sortByPriorityPref,
   } = getPreferenceValues<Preferences.MenuBar>();
-  heap("menubar:render", { items: data?.items.length, notesInCache: data?.notes?.length });
+  const resourceTypes = getMenuBarResourceTypes(view);
+  const { data, setData, isLoading } = useSyncData(true, resourceTypes, MENU_BAR_CACHE_KEY);
+  const focus = useFocusedTask({ data, setData });
+  const { focusedTask, unfocusTask } = focus;
+  heap("menubar:render", { items: data?.items?.length, notesInCache: data?.notes?.length });
   const sorter = sortByPriorityPref ? byPriorityThenDefault : sortByDefault;
   const { data: rawFilterTasks, isLoading: isLoadingFilter } = useFilterTasks(view === "filter" ? filter : "");
   const filterTasks = useMemo(
@@ -51,18 +51,37 @@ function MenuBar() {
     [rawFilterTasks, sorter],
   );
 
+  const subTasksByParentId = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const item of data?.items ?? []) {
+      if (item.parent_id) {
+        const list = map.get(item.parent_id);
+        if (list) {
+          list.push(item);
+        } else {
+          map.set(item.parent_id, [item]);
+        }
+      }
+    }
+    return map;
+  }, [data?.items]);
+
   const rawTasks = useMemo(() => {
+    if (view === "filter") {
+      return [];
+    }
+
     if (view === "inbox") {
-      const inboxProject = data?.projects.find((p) => p.inbox_project);
+      const inboxProject = data?.projects?.find((p) => p.inbox_project);
       return data?.items.filter((t) => t.project_id === inboxProject?.id) ?? [];
     }
 
     if (view === "today") {
-      return getTasksForTodayView(data?.items ?? [], data?.user.id ?? "");
+      return getTasksForTodayView(data?.items ?? [], data?.user?.id ?? "");
     }
 
     if (upcomingDays && !isNaN(Number(upcomingDays))) {
-      return getTasksForUpcomingView(data?.items ?? [], data?.user.id ?? "").filter((t) => {
+      return getTasksForUpcomingView(data?.items ?? [], data?.user?.id ?? "").filter((t) => {
         if (!t.due) {
           return false;
         }
@@ -117,15 +136,35 @@ function MenuBar() {
     }
   }, [focusedTask, tasks, hideMenuBarCount, filterTasks, view, showNextTask, taskWidth]);
 
-  let taskView = tasks && <UpcomingView tasks={tasks} data={data} setData={setData} focus={focus} />;
+  let taskView = tasks && (
+    <UpcomingView tasks={tasks} data={data} setData={setData} focus={focus} subTasksByParentId={subTasksByParentId} />
+  );
   if (view === "today") {
-    taskView = tasks && <TodayView tasks={tasks} data={data} setData={setData} focus={focus} />;
+    taskView = tasks && (
+      <TodayView tasks={tasks} data={data} setData={setData} focus={focus} subTasksByParentId={subTasksByParentId} />
+    );
   }
   if (view === "filter") {
-    taskView = <FilterView tasks={filterTasks || []} data={data} setData={setData} focus={focus} />;
+    taskView = (
+      <FilterView
+        tasks={filterTasks || []}
+        data={data}
+        setData={setData}
+        focus={focus}
+        subTasksByParentId={subTasksByParentId}
+      />
+    );
   }
   if (view === "inbox") {
-    taskView = <InboxView tasks={tasks || []} data={data} setData={setData} focus={focus} />;
+    taskView = (
+      <InboxView
+        tasks={tasks || []}
+        data={data}
+        setData={setData}
+        focus={focus}
+        subTasksByParentId={subTasksByParentId}
+      />
+    );
   }
 
   return (
@@ -214,10 +253,11 @@ type TaskViewProps = {
   data?: SyncData;
   setData: React.Dispatch<React.SetStateAction<SyncData | undefined>>;
   focus: FocusedTaskState;
+  subTasksByParentId: Map<string, Task[]>;
 };
 
-const TodayView = ({ tasks, data, setData, focus }: TaskViewProps) => {
-  const { data: stats } = useCachedPromise(() => getProductivityStats());
+const TodayView = ({ tasks, data, setData, focus, subTasksByParentId }: TaskViewProps) => {
+  const { data: stats } = useCachedPromise(() => getProductivityStats(), [], { execute: tasks.length === 0 });
 
   const todayStats = stats?.days_items.find((d) => d.date === format(Date.now(), "yyyy-MM-dd"));
   const completedToday = todayStats?.total_completed ?? 0;
@@ -234,7 +274,14 @@ const TodayView = ({ tasks, data, setData, focus }: TaskViewProps) => {
           return (
             <MenuBarExtra.Section title={section.name} key={index}>
               {section.tasks.map((task) => (
-                <MenuBarTask key={task.id} task={task} data={data} setData={setData} focus={focus} />
+                <MenuBarTask
+                  key={task.id}
+                  task={task}
+                  data={data}
+                  setData={setData}
+                  focus={focus}
+                  subTasksByParentId={subTasksByParentId}
+                />
               ))}
             </MenuBarExtra.Section>
           );
@@ -255,7 +302,7 @@ const TodayView = ({ tasks, data, setData, focus }: TaskViewProps) => {
   }
 };
 
-const FilterView = ({ tasks, data, setData, focus }: TaskViewProps) => {
+const FilterView = ({ tasks, data, setData, focus, subTasksByParentId }: TaskViewProps) => {
   const sections = useMemo(() => {
     const sortedTasks = [...tasks];
     return groupByDates(sortedTasks);
@@ -268,7 +315,14 @@ const FilterView = ({ tasks, data, setData, focus }: TaskViewProps) => {
           return (
             <MenuBarExtra.Section title={section.name} key={index}>
               {section.tasks.map((task) => (
-                <MenuBarTask key={task.id} task={task} data={data} setData={setData} focus={focus} />
+                <MenuBarTask
+                  key={task.id}
+                  task={task}
+                  data={data}
+                  setData={setData}
+                  focus={focus}
+                  subTasksByParentId={subTasksByParentId}
+                />
               ))}
             </MenuBarExtra.Section>
           );
@@ -280,7 +334,7 @@ const FilterView = ({ tasks, data, setData, focus }: TaskViewProps) => {
   return <MenuBarExtra.Item title="No tasks matching filter." />;
 };
 
-const UpcomingView = ({ tasks, data, setData, focus }: TaskViewProps) => {
+const UpcomingView = ({ tasks, data, setData, focus, subTasksByParentId }: TaskViewProps) => {
   const { upcomingDays } = getPreferenceValues<Preferences.MenuBar>();
   const isUpcomingDaysView = upcomingDays !== "" && !isNaN(Number(upcomingDays));
 
@@ -299,7 +353,14 @@ const UpcomingView = ({ tasks, data, setData, focus }: TaskViewProps) => {
         return (
           <MenuBarExtra.Section title={section.name} key={index}>
             {section.tasks.map((task) => (
-              <MenuBarTask key={task.id} task={task} data={data} setData={setData} focus={focus} />
+              <MenuBarTask
+                key={task.id}
+                task={task}
+                data={data}
+                setData={setData}
+                focus={focus}
+                subTasksByParentId={subTasksByParentId}
+              />
             ))}
           </MenuBarExtra.Section>
         );
@@ -310,7 +371,7 @@ const UpcomingView = ({ tasks, data, setData, focus }: TaskViewProps) => {
   );
 };
 
-const InboxView = ({ tasks, data, setData, focus }: TaskViewProps) => {
+const InboxView = ({ tasks, data, setData, focus, subTasksByParentId }: TaskViewProps) => {
   const transformedTasks = useMemo(() => {
     const sortedTasks = [...tasks];
     return sortedTasks;
@@ -319,7 +380,14 @@ const InboxView = ({ tasks, data, setData, focus }: TaskViewProps) => {
   return tasks.length > 0 ? (
     <MenuBarExtra.Section title="Inbox tasks">
       {transformedTasks.map((task) => (
-        <MenuBarTask key={task.id} task={task} data={data} setData={setData} focus={focus} />
+        <MenuBarTask
+          key={task.id}
+          task={task}
+          data={data}
+          setData={setData}
+          focus={focus}
+          subTasksByParentId={subTasksByParentId}
+        />
       ))}
     </MenuBarExtra.Section>
   ) : (

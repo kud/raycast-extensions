@@ -4,15 +4,15 @@ import { getAvatarIcon } from "@raycast/utils";
 import { Collaborator, SyncData, User } from "../api";
 
 export function getProjectCollaborators(projectId: string, data?: SyncData) {
-  if (!data) {
+  if (!data?.collaborators?.length || !data.collaborator_states?.length) {
     return [];
   }
 
   const projectCollaborators = data.collaborator_states
-    ?.filter((state) => state.project_id === projectId)
+    .filter((state) => state.project_id === projectId)
     .map((state) => state.user_id);
 
-  return data.collaborators.filter((collaborator) => projectCollaborators?.includes(collaborator.id));
+  return data.collaborators.filter((collaborator) => projectCollaborators.includes(collaborator.id));
 }
 
 export function getCollaboratorIcon(collaborator: Collaborator): Image.ImageLike {
